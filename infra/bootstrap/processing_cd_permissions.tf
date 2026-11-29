@@ -231,8 +231,12 @@ data "aws_iam_policy_document" "github_actions_processing_database" {
   }
 
   statement {
-    sid       = "DescribeRdsEngines"
-    actions   = ["rds:DescribeDBEngineVersions", "rds:DescribeOrderableDBInstanceOptions"]
+    sid = "DescribeRdsMetadata"
+    actions = [
+      "rds:DescribeDBEngineVersions",
+      "rds:DescribeOrderableDBInstanceOptions",
+      "rds:DescribeGlobalClusters",
+    ]
     resources = ["*"]
   }
 
