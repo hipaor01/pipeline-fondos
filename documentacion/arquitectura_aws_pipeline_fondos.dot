@@ -10,7 +10,7 @@ digraph pipeline_fondos {
     fontsize=25,
     labelloc=t,
     labeljust=l,
-    label="Infraestructura AWS propuesta — pipeline-fondos"
+    label="Infraestructura AWS implementada — pipeline-fondos · dev"
   ];
 
   node [
@@ -56,7 +56,7 @@ digraph pipeline_fondos {
   platform_bg [pos="900,95!", label="", width=18.4, height=1.6, fillcolor="#F5F6F8", color="#BBC2CC"];
 
   aws_label [pos="355,825!", label="AWS Cloud · región eu-west-3 (Paris)", shape=plaintext, fixedsize=false, style="", width=0, height=0, fontsize=13];
-  capture_label [pos="395,800!", label="1 · CAPTURA PROGRAMADA Y PARALELA", shape=plaintext, fixedsize=false, style="", width=0, height=0, fontsize=10, fontcolor="#59308A"];
+  capture_label [pos="395,800!", label="1 · CAPTURA ORQUESTADA Y PARALELA", shape=plaintext, fixedsize=false, style="", width=0, height=0, fontsize=10, fontcolor="#59308A"];
   pipeline_label [pos="410,555!", label="2 · PROCESAMIENTO ASÍNCRONO, REINTENTABLE E IDEMPOTENTE", shape=plaintext, fixedsize=false, style="", width=0, height=0, fontsize=10, fontcolor="#8A1C5A"];
   serving_label [pos="350,315!", label="3 · API Y VISUALIZACIÓN", shape=plaintext, fixedsize=false, style="", width=0, height=0, fontsize=10, fontcolor="#8A5A00"];
   platform_label [pos="400,135!", label="4 · DESPLIEGUE, SEGURIDAD Y OPERACIÓN", shape=plaintext, fixedsize=false, style="", width=0, height=0, fontsize=10, fontcolor="#4B5563"];
@@ -90,7 +90,7 @@ digraph pipeline_fondos {
     margin=22;
 
     subgraph cluster_capture {
-      label="1 · CAPTURA PROGRAMADA Y PARALELA";
+      label="1 · CAPTURA ORQUESTADA Y PARALELA";
       labelloc=t;
       labeljust=l;
       fontsize=11;
@@ -102,7 +102,7 @@ digraph pipeline_fondos {
 
       scheduler [
         pos="365,745!",
-        label="Amazon EventBridge Scheduler\ncron diario · Europe/Madrid\n+ ejecución manual",
+        label="Amazon EventBridge Scheduler\ncron configurado · DISABLED\nEurope/Madrid · ejecución manual",
         fillcolor="#8C4FFF",
         fontcolor="#FFFFFF",
         color="#6B35CC"
@@ -123,18 +123,6 @@ digraph pipeline_fondos {
         fillcolor="#FF9900",
         fontcolor="#18212F",
         color="#D77F00"
-      ];
-
-      playwright_note [
-        pos="930,675!",
-        label="Excepción: imagen ECR independiente\nsi una gestora requiere Playwright",
-        shape=note,
-        width=3.0,
-        height=0.5,
-        fontsize=8.5,
-        fillcolor="#FFFFFF",
-        color="#D77F00",
-        fontcolor="#6B3F00"
       ];
 
       s3_raw [
@@ -222,7 +210,7 @@ digraph pipeline_fondos {
 
       aurora [
         pos="1480,270!",
-        label="Aurora PostgreSQL Serverless v2\nRDS Data API · upsert\nUNIQUE sha256 / ISIN+fecha\nsolo evidencia válida",
+        label="Aurora PostgreSQL\nServerless v2 · Data API\nsha256 único\nISIN+fecha+documento único\nsolo estado VALID",
         shape=cylinder,
         width=2.45,
         height=1.0,
@@ -261,7 +249,7 @@ digraph pipeline_fondos {
 
       api_lambda [
         pos="885,270!",
-        label="λ FastAPI + Mangum\n/gestoras · /fondos · /clases\n/versiones-kid",
+        label="λ FastAPI + Mangum\n/health · /gestoras · /fondos\n/fondos/{isin} · /kids",
         fillcolor="#FF9900",
         fontcolor="#18212F",
         color="#D77F00"
@@ -289,55 +277,65 @@ digraph pipeline_fondos {
       margin=18;
 
       cicd [
-        pos="320,95!",
+        pos="315,95!",
         label="GitHub Actions + OIDC\nsin claves AWS persistentes",
-        width=2.15,
+        width=2.0,
         fillcolor="#24292F",
         fontcolor="#FFFFFF",
         color="#24292F"
       ];
 
       terraform [
-        pos="560,95!",
+        pos="515,95!",
         label="Terraform\nIAM mínimo privilegio\nestado S3 + lockfile",
-        width=2.1,
+        width=1.95,
         fillcolor="#7B42BC",
         fontcolor="#FFFFFF",
         color="#59308A"
       ];
 
       ecr [
-        pos="790,95!",
-        label="Amazon ECR · GitHub build/push\nscrapers · OCR · extractor\nAPI · Streamlit",
-        width=2.35,
+        pos="715,95!",
+        label="Amazon ECR\ncaptura · procesamiento\nfrontend Streamlit",
+        width=1.95,
         fillcolor="#FF9900",
         fontcolor="#18212F",
         color="#D77F00"
       ];
 
+      artifacts [
+        pos="905,95!",
+        label="Amazon S3 · ARTEFACTOS\nZIP versionado de la API\npublicado por GitHub Actions",
+        shape=cylinder,
+        width=1.9,
+        fillcolor="#3F8624",
+        fontcolor="#FFFFFF",
+        color="#2C6517"
+      ];
+
       dlq [
-        pos="1010,95!",
-        label="SQS DLQ de ambas colas\nfallos aislados y reprocesables",
-        width=1.95,
+        pos="1090,95!",
+        label="SQS · 2 DLQ de P2\nfallos reprocesables\nsin alarmas declaradas",
+        width=1.8,
         fillcolor="#8A1C5A",
         fontcolor="#FFFFFF",
         color="#64103F"
       ];
 
       cloudwatch [
-        pos="1230,95!",
-        label="Amazon CloudWatch\nlogs · métricas · alarmas",
-        width=1.95,
+        pos="1275,95!",
+        label="Amazon CloudWatch\nlogs · métricas EMF\nalarma de fallo del Scheduler",
+        width=2.05,
         fillcolor="#5F6B7A",
         fontcolor="#FFFFFF",
         color="#3D4652"
       ];
 
       security [
-        pos="1460,95!",
+        pos="1480,95!",
         label="S3 privado, cifrado y versionado\nIAM por función\nlímites de concurrencia",
         shape=note,
-        width=2.15,
+        width=1.95,
         fillcolor="#FFFFFF",
         color="#9CA3AF"
       ];
@@ -353,10 +351,9 @@ digraph pipeline_fondos {
   scheduler -> stepfunctions [label="inicia"];
   stepfunctions -> scrapers [label="Parallel"];
   scrapers -> s3_raw [label="PutObject"];
-  scrapers -> playwright_note [style=dashed, arrowhead=none, color="#A96700"];
 
   s3_raw -> raw_down [arrowhead=none];
-  raw_down -> pdf_across [arrowhead=none, label="evento S3: raw/ + .pdf"];
+  raw_down -> pdf_across [arrowhead=none, label="evento S3: raw/ + _kid.pdf"];
   pdf_across -> pdf_queue;
   pdf_queue -> pdf_lambda [label="poll"];
   pdf_lambda -> s3_md [label="PutObject .md"];
@@ -375,5 +372,4 @@ digraph pipeline_fondos {
   secrets -> api_lambda [style=dashed, label="secreto"];
 
   cicd -> terraform [style=dashed, label="plan/apply"];
-  dlq -> cloudwatch [style=dashed, label="alarma"];
 }

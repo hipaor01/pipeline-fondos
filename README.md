@@ -4,6 +4,34 @@ Proyecto para extraer información de los KID (Documento de Datos Fundamentales)
 
 La primera etapa del pipeline descarga, mediante web scraping, los documentos de **Bestinver, Azvalor y Cobas AM** y los guarda en **Amazon S3**.
 
+## Arquitectura AWS
+
+El diagrama resume la arquitectura global del entorno `dev`. La tabla posterior
+distingue los componentes desplegados mediante Terraform de las capacidades que
+todavía no están activas o completas.
+
+[![Arquitectura AWS del pipeline de fondos](documentacion/arquitectura_aws_pipeline_fondos.png)](documentacion/arquitectura_aws_pipeline_fondos.svg)
+
+La fuente editable del diagrama está en
+[`documentacion/arquitectura_aws_pipeline_fondos.dot`](documentacion/arquitectura_aws_pipeline_fondos.dot).
+
+### Estado del despliegue en `dev`
+
+Este inventario toma como referencia los recursos gestionados en [`infra/`](infra/).
+Describe la infraestructura declarada y desplegada por el proyecto; el estado
+efectivo de cada recurso debe confirmarse en AWS cuando se investigue una
+incidencia operativa.
+
+| Bloque | Implementado | Estado o limitación actual |
+| --- | --- | --- |
+| Captura | Repositorio ECR, tres Lambdas ARM64, Step Functions Standard con ramas paralelas, Scheduler, cola de fallos y alarma de CloudWatch | El horario diario está desplegado pero permanece `DISABLED`; las ejecuciones son manuales hasta que se habilite explícitamente. |
+| Almacenamiento documental | Bucket S3 privado, cifrado y versionado, con prefijos `raw/`, `manifests/` y `processed/` | El root de almacenamiento puede crear el bucket o limitarse a referenciar uno existente. En este último caso, Terraform no administra su configuración base. |
+| Procesamiento | Notificaciones directas de S3, dos colas SQS con sus DLQ y dos Lambdas ARM64 desde una imagen ECR común: PDF a Markdown y Markdown a datos mediante Bedrock | Solo se procesan automáticamente los objetos `raw/*_kid.pdf`. Las DLQ existen, pero todavía no tienen alarmas de CloudWatch declaradas en Terraform. |
+| Datos | Aurora PostgreSQL Serverless v2, RDS Data API y secreto administrado por RDS en Secrets Manager | El entorno `dev` no activa por defecto la protección contra borrado del clúster. |
+| API | Lambda, API Gateway HTTP API, logs, CORS y throttling | La Lambda se publica como ZIP versionado en el bucket S3 de artefactos; no utiliza una imagen ECR. |
+| Frontend | Imagen ARM64 en ECR y Streamlit en ECS Express Mode, con HTTPS, health check, logs y escalado entre una y dos tareas | El servicio puede detenerse y eliminarse de forma controlada para reducir costes; un nuevo despliegue vuelve a crearlo. |
+| Entrega y seguridad | Backend Terraform en S3, GitHub Actions con OIDC, permisos acotados y permissions boundaries | CloudWatch recoge logs de los distintos servicios, pero la cobertura de alarmas aún no es completa. |
+
 Para preparar un bucket de pruebas en una cuenta propia y entender las decisiones
 de captura, consulta la [guía AWS de captura](documentacion/GUIA_AWS_CAPTURA.md).
 La [guía de automatización P1](documentacion/AUTOMATIZACION_P1.md) describe el
@@ -13,6 +41,9 @@ permite crear un bucket nuevo o referenciar uno ya existente sin modificarlo.
 
 ## Instalación
 
+El proyecto requiere **Python 3.14 o posterior** y
+[`uv`](https://docs.astral.sh/uv/).
+
 ```bash
 uv sync --group dev
 ```
@@ -20,22 +51,77 @@ uv sync --group dev
 `uv` crea y mantiene automáticamente el entorno `.venv` a partir de
 `pyproject.toml` y `uv.lock`. Los grupos disponibles son:
 
-- `dev`: API, tests, Uvicorn, Ruff y mypy; recomendado para trabajar en la API.
+- `modelos`: modelos Pydantic compartidos por la API, el frontend y la extracción.
+- `aws`: acceso común a AWS mediante Boto3.
 - `api`: dependencias mínimas de FastAPI y Mangum para la Lambda.
+- `frontend`: cliente HTTP y aplicación Streamlit.
 - `scraping`: descarga de documentos y acceso a S3.
-- `procesamiento`: conversión PDF a Markdown y OCR.
-- `extraccion`: extracción estructurada mediante Bedrock.
+- `procesamiento`: conversión local de PDF a Markdown y OCR.
+- `extraccion`: ejemplo local de extracción estructurada mediante Bedrock y LangChain.
+- `dev`: API, Pytest, Uvicorn, Ruff y mypy; recomendado para trabajar en la API.
+- `lambda-procesamiento`: dependencias de ejecución de las Lambdas de P2.
+- `test-procesamiento`: dependencias de P2, PostgreSQL y Pytest para sus pruebas.
 
 Para preparar únicamente otra etapa, se puede ejecutar, por ejemplo,
 `uv sync --group scraping`. `uv sync --all-groups` instala el entorno completo.
 
 ### Credenciales de AWS
 
-El script usa la cadena de credenciales estándar de AWS: `aws login` / `aws configure`, variables de entorno (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) o un perfil con `AWS_PROFILE`. La cuenta necesita permisos `s3:PutObject` y `s3:ListBucket` sobre el bucket `curso-miax-pipeline-fondos`.
+El script usa la cadena de credenciales estándar de AWS: `aws login` /
+`aws configure`, variables de entorno (`AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`) o un perfil con `AWS_PROFILE`. La cuenta necesita
+`s3:ListBucket` y `s3:GetBucketVersioning` sobre el bucket
+`curso-miax-pipeline-fondos`, además de `s3:PutObject` sobre los objetos que
+genera bajo `raw/` y `manifests/`.
+
+## Pruebas y validación
+
+Cada componente se puede comprobar por separado con los mismos grupos de
+dependencias utilizados por los workflows de integración continua:
+
+```bash
+# Captura
+uv run --locked --group dev --group scraping pytest -q tests/webscrapper
+
+# Procesamiento y datos (P2)
+uv run --group dev --group test-procesamiento pytest -q tests/procesamiento
+
+# API
+uv run --group dev pytest -q tests/api
+
+# Frontend
+uv run --group dev --group frontend pytest -q tests/frontend
+```
+
+Las pruebas de P2 utilizan PostgreSQL. Si `initdb` está disponible, crean una
+instancia temporal; también se puede proporcionar una existente mediante
+`TEST_DATABASE_URL=postgresql://...`.
+
+La infraestructura dispone de pruebas Terraform con proveedores simulados, sin
+crear recursos en AWS:
+
+```bash
+terraform fmt -check -recursive infra
+
+for root in \
+  infra/environments/dev/storage \
+  infra/modules/container_registry \
+  infra/environments/dev/capture \
+  infra/modules/processing \
+  infra/modules/api
+do
+  terraform -chdir="$root" init -backend=false -input=false
+  terraform -chdir="$root" test
+done
+```
+
+Los workflows también ejecutan Ruff, mypy, validaciones Terraform, builds de
+contenedores y pruebas de humo de la API y del frontend antes o después del
+despliegue, según corresponda.
 
 ## Etapa 1: descarga de documentos de Bestinver
 
-Script: [`descargar_kids_bestinver.py`](descargar_kids_bestinver.py)
+Script: [`webscrapper/descargar_kids_bestinver.py`](webscrapper/descargar_kids_bestinver.py)
 
 ```bash
 uv run --group scraping python webscrapper/descargar_kids_bestinver.py
@@ -97,9 +183,10 @@ la fije de forma explícita; el manifiesto usa la fecha de inicio del intento.
 El scraper comprueba el versionado antes de subir, por lo que necesita también
 `s3:GetBucketVersioning` en el bucket.
 Repetir una captura puede crear nuevas versiones físicas incluso si los bytes
-no cambian. El hash permite reconocer el contenido repetido, pero la deduplicación
-lógica y la conservación de las procedencias corresponden al procesamiento P2;
-todavía no están implementadas en este repositorio.
+no cambian. El procesamiento P2 deduplica el contenido por SHA-256 y conserva
+cada procedencia exacta `(bucket, key, versionId)` como una observación. Si el
+mismo PDF vuelve a aparecer y ya tiene un resultado final o está registrado en
+Aurora, evita otra extracción con Bedrock sin perder la nueva observación.
 
 **Respaldo:** si el bloque principal no contiene fondos o falta algún tipo de documento, el script usa un selector más general (enlaces del footer a `/fondos-de-inversion/` o enlaces a `.pdf` dentro de `<main>`) y muestra un aviso.
 
@@ -120,7 +207,8 @@ Cada ejecución guarda los documentos en una carpeta con la fecha de Madrid (`AA
 ### Resultados (ejecución del 19/11/2026)
 
 - 24 enlaces en el footer, 22 de ellos fondos con documentos.
-- **37 PDFs** subidos a `s3://curso-miax-pipeline-fondos/bestinver/20261119/`: 22 "Datos fundamentales" y 15 "Fichas del fondo".
+- **37 PDFs** subidos: 22 "Datos fundamentales" y 15 "Fichas del fondo".
+  Destino: `s3://curso-miax-pipeline-fondos/raw/bestinver/20261119/`.
 - Sin ficha publicada en la web: Latam, Solidario y Bonos Institucional I–V.
 - `Otros` y `SICAV Luxemburguesas` son páginas que agrupan varios productos y no tienen estos documentos.
 
@@ -195,16 +283,11 @@ uv run --group extraccion python structured_output/ejemplo_kid.py descargas/best
 
 ## Procesamiento y datos en AWS (P2)
 
-Versión desplegable de las etapas 2 y 3: Lambdas disparadas por S3 a través de
-EventBridge y SQS, extracción con salida estructurada de Bedrock, JSON de
-auditoría y carga idempotente en Aurora PostgreSQL. Arquitectura, estados,
-decisiones, tests y dependencias con los otros frentes en
+Versión desplegable de las etapas 2 y 3: Lambdas disparadas mediante
+notificaciones nativas de S3 a SQS, extracción con salida estructurada de
+Bedrock, JSON de auditoría y carga idempotente en Aurora PostgreSQL.
+Arquitectura, estados, decisiones, tests y dependencias con los otros frentes en
 [`procesamiento/README.md`](procesamiento/README.md).
-
-```bash
-uv sync --group dev --group test-procesamiento
-uv run pytest -q tests/procesamiento
-```
 
 ## Contrato de la API
 
@@ -409,4 +492,9 @@ documentos se referencia, pero este workflow no lo crea ni lo modifica.
 
 - [x] Extraer información de los KID descargados (PDF → Markdown → datos estructurados).
 - [x] Leer los PDF de S3 y guardar los Markdown y los datos extraídos (P2, `procesamiento/`).
+- [ ] Añadir alarmas de CloudWatch para las dos DLQ de procesamiento.
+- [ ] Completar la observabilidad operativa con paneles, umbrales y notificaciones
+  para la API, el procesamiento, Aurora y el frontend.
+- [ ] Validar en `dev` el recorrido completo desde la captura hasta la consulta y,
+  después, habilitar la programación diaria del Scheduler.
 - [ ] Añadir otras gestoras.
